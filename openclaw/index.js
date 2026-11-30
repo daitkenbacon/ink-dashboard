@@ -1,0 +1,39 @@
+import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
+const clean=(s,n)=>String(s??'').normalize('NFKD').replace(/[^\x20-\x7e]/g,' ').trim().slice(0,n);
+export function agentCardId(id){const base=clean(id,40).replace(/[^A-Za-z0-9-]/g,'-')||'agent';return base.length<=16?base:base.slice(0,10)+'-'+createHash('sha256').update(String(id)).digest('hex').slice(0,5)}
+export function endpoint(address){const p=String(address).split('.').map(Number);if(p.length!==4||p.some(n=>!Number.isInteger(n)||n<0||n>255)||p[0]!==100||p[1]<64||p[1]>127||p.join('.')!==address)throw Error('Ink Terminal requires a numeric Tailscale IPv4 address');return 'http://'+address}
+const str=(n,description)=>({type:'string',maxLength:n,description});
+const integer=(min,max)=>({type:'integer',minimum:min,maximum:max});
+const unix=integer(1700000000,4102444800);
+const nullable=object=>({anyOf:[object,{type:'null'}]});
+const object=(properties,required)=>({type:'object',additionalProperties:false,properties,required});
+const noteSchema=object({headline:str(72,'Short useful headline, printable ASCII'),body:str(120,'Optional supporting sentence'),ttl:integer(1,604800),observed_at:unix},['headline']);
+const meetingSchema=object({title:str(64,'Next timed meeting'),location:str(32,'Room or call service, not a full URL'),start:unix,end:unix,observed_at:unix,expires_at:unix},['title','start','end']);
+const weatherSchema=object({location:str(24,'Local place name'),condition:{type:'string',enum:['clear','partly_cloudy','cloudy','rain','snow','storm','fog','unknown']},unit:{type:'string',enum:['F','C']},temperature:integer(-150,200),high:integer(-150,200),low:integer(-150,200),observed_at:unix,expires_at:unix},['location','condition','unit','temperature','high','low','observed_at','expires_at']);
+export const dashboardSchema={...object({note:nullable(noteSchema),meeting:nullable(meetingSchema),weather:nullable(weatherSchema)},[]),minProperties:1};
+export async function imageBytes(path){
+ if(typeof path!=='string'||!path.startsWith('/')||!(/\.(bin|pbm)$/i.test(path)))throw Error('Use an absolute .bin or binary .pbm image path');
+ const f=await open(path,'r');let b;try{const stat=await f.stat();if(!stat.isFile()||stat.size<38880||stat.size>40000)throw Error('Image file size is invalid');b=Buffer.alloc(stat.size);let pos=0;while(pos<b.length){const {bytesRead}=await f.read(b,pos,b.length-pos,pos);if(!bytesRead)throw Error('Incomplete image file');pos+=bytesRead;}}finally{await f.close()}
+ if(/\.bin$/i.test(path)){if(b.length!==38880)throw Error('Raw image must be 38880 bytes');return b}
+ // P4 binary PBM, with comments and whitespace between header tokens. Raster bytes
+ // can themselves be whitespace; consume only the required final delimiter.
+ let pos=0;function token(){while(pos<b.length){if(b[pos]===35){while(pos<b.length&&b[pos]!==10)pos++;}else if([9,10,13,32].includes(b[pos]))pos++;else break;}const start=pos;while(pos<b.length&&![9,10,13,32,35].includes(b[pos]))pos++;return b.subarray(start,pos).toString('ascii')}
+ if(token()!=='P4'||token()!=='648'||token()!=='480')throw Error('PBM must be binary P4, 648 x 480');
+ if(b[pos]===13&&b[pos+1]===10)pos+=2;else if([9,10,13,32].includes(b[pos]))pos++;else throw Error('Invalid PBM delimiter');
+ if(b.length-pos!==38880)throw Error('Invalid PBM raster size');return Buffer.from(b.subarray(pos).map(v=>v^255));
+}
+export default {
+ id:'ink-terminal',name:'Ink desk display',description:'Passive desk companion and custom screens',
+ register(api){
+  const base=endpoint((api.pluginConfig??{}).address);let queue=Promise.resolve();
+  async function send(path,method,body,headers={}){const next=queue.catch(()=>{}).then(async()=>{const r=await fetch(base+path,{method,redirect:'error',headers,body,signal:AbortSignal.timeout(20000)});if(!r.ok){let error='';try{error=(await r.json()).error||''}catch{}throw Error('Ink Terminal HTTP '+r.status+(error?': '+error:''))}return r.json()});queue=next;return next}
+  const result=details=>({content:[{type:'text',text:'Accepted. Paper update queued; allow up to three minutes. Dashboard data persists independently of custom screens.'}],details});
+  api.registerTool({name:'ink_dashboard',label:'Update Ink desk companion',description:'Update a passive physical display with useful notes, the next meeting, or sourced local weather. Omitted sections stay unchanged; null clears a section. Printable ASCII. The device chooses layout; no screen interaction is possible. Timestamps are Unix seconds.',parameters:dashboardSchema,async execute(_id,p){if(!p||typeof p!=='object'||Array.isArray(p)||!Object.keys(p).length||Object.keys(p).some(k=>!['note','meeting','weather'].includes(k)))throw Error('Supply note, meeting, or weather');const body=JSON.stringify(p);if(Buffer.byteLength(body)>2048)throw Error('Dashboard payload exceeds 2048 bytes');return result(await send('/api/dashboard','PATCH',body,{'Content-Type':'application/json'}))}}, {name:'ink_dashboard',promptGuidance:'Ink owns this passive desk display. Prefer ink_dashboard for a useful note, next meeting, and sourced local weather. Never ask for input on the screen or publish internal agent telemetry. Omitted sections remain unchanged; null clears outdated sections. Only assert facts supported by your actual sources. Include source freshness; do not republish stale data as fresh. Refresh the next meeting as the calendar changes. Updates are batched at three minutes. Never publish credentials or sensitive private content.'});
+  api.registerTool({name:'ink_custom_screen',label:'Publish custom desk screen',description:'Upload a complete 648x480 monochrome image from an absolute local .bin or binary P4 .pbm file. Raw .bin: exactly 38880 bytes, row-major, MSB-first, 1=white. Dashboard returns after ttl seconds. PNG can be converted using the bundled prepare_screen.py.',parameters:object({path:{type:'string'},ttl:{...integer(1,604800),default:3600}},['path']),async execute(_id,p){const ttl=p.ttl??3600;if(!Number.isInteger(ttl)||ttl<1||ttl>604800)throw Error('TTL must be 1..604800');return result(await send('/api/screens/custom','POST',await imageBytes(p.path),{'Content-Type':'application/octet-stream','X-Screen-TTL':String(ttl)}))}}, {name:'ink_custom_screen'});
+  api.registerTool({name:'ink_default_screen',label:'Restore Ink dashboard',description:'Return from a custom screen to the current built-in Ink dashboard.',parameters:object({},[]),async execute(){return result(await send('/api/screens/default','POST'))}}, {name:'ink_default_screen'});
+  api.registerTool({name:'ink_display_state',label:'Read desk display state',description:'Inspect dashboard fields, active/displayed mode, freshness, queued revision, refresh timing, and display fault status.',parameters:object({},[]),async execute(){const details=await send('/api/state','GET');return {content:[{type:'text',text:JSON.stringify(details)}],details}}}, {name:'ink_display_state'});
+  // Preserve existing callers without maintaining the obsolete four-card UI.
+  api.registerTool({name:'ink_update',label:'Send Ink a note (legacy)',description:'Legacy compatibility: sends title/message as one Ink note. Prefer ink_dashboard for structured weather, meeting, and note updates.',parameters:object({agent:{type:'string',pattern:'^[A-Za-z0-9-]{1,16}$'},title:str(24),status:str(16),message:str(120),ttl:integer(0,604800)},['agent','title','status','message']),async execute(_id,p){if(!/^[A-Za-z0-9-]{1,16}$/.test(p.agent))throw Error('Invalid agent ID');const ttl=p.ttl??3600;if(!Number.isInteger(ttl)||ttl<0||ttl>604800)throw Error('Invalid TTL');return result(await send('/api/dashboard','PATCH',JSON.stringify({note:{headline:clean(p.title,24),body:clean(p.message,120),ttl:ttl||604800}}),{'Content-Type':'application/json'}))}}, {name:'ink_update'});
+ }
+};

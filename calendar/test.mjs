@@ -1,0 +1,15 @@
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const ctx={Utilities:{DigestAlgorithm:{SHA_256:1},computeDigest:(_,s)=>[...createHash('sha256').update(s).digest()]},Map,Date,JSON};
+vm.createContext(ctx);vm.runInContext(readFileSync(new URL('./Code.js',import.meta.url),'utf8'),ctx);
+const now=1800000000,event={id:'1',iCalUID:'shared',summary:'Review',location:'Room',start:{dateTime:new Date((now+60)*1000).toISOString()},end:{dateTime:new Date((now+3600)*1000).toISOString()}};
+assert(ctx.safeEqual('a'.repeat(32),'a'.repeat(32)));assert(!ctx.safeEqual('a'.repeat(32),'b'.repeat(32)));assert(!ctx.safeEqual('',undefined));
+let r=ctx.compactEvents([event,{...event,id:'2'},{...event,id:'3',iCalUID:'declined',attendees:[{self:true,responseStatus:'declined'}]},{...event,iCalUID:'cancelled',status:'cancelled'},{...event,iCalUID:'all-day',start:{date:'2027-01-01'}}],now,false);
+assert.equal(r.length,1);assert.equal(r[0].title,'Review');assert.equal(ctx.compactEvents([{...event,visibility:'private'}],now,false)[0].title,'Busy');assert.equal(ctx.compactEvents([event],now,true)[0].location,'');assert.equal(ctx.compactEvents([event],now+4000,false).length,0);
+ctx.PropertiesService={getScriptProperties:()=>({getProperty:k=>k==='DEVICE_KEY'?'a'.repeat(64):null})};ctx.ContentService={MimeType:{JSON:1},createTextOutput:s=>({setMimeType:()=>JSON.parse(s)})};
+assert.equal(ctx.doGet().error,'Use authenticated POST');assert.equal(ctx.doPost({postData:{contents:'{"key":"wrong"}'}}).error,'Unauthorized');
+ctx.Calendar={Events:{list:()=>{throw Error('unavailable')}}};ctx.CacheService={getScriptCache:()=>({get:()=>null})};
+assert.equal(ctx.doPost({postData:{contents:JSON.stringify({key:'a'.repeat(64)})}}).error,'Calendar unavailable');
+console.log('PASS: calendar auth denial, privacy, deduplication, cancellations, all-day/declined exclusion, failures retain data');

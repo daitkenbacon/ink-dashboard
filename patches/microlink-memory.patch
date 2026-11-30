@@ -1,0 +1,171 @@
+diff --git a/components/microlink/src/ml_coord.c b/components/microlink/src/ml_coord.c
+index 8ac0635..bed2ac0 100644
+--- a/components/microlink/src/ml_coord.c
++++ b/components/microlink/src/ml_coord.c
+@@ -23,6 +23,7 @@
+ 
+ #include "microlink_internal.h"
+ #include "ml_filter.h"
++#include "ml_json_view.h"
+ #include "x25519.h"
+ #include "esp_log.h"
+ #include "esp_timer.h"
+@@ -1948,16 +1949,8 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+  * MapResponse. Does nothing for MapResponses without a DERPMap (e.g.
+  * incremental updates). Called from both the Stream=false one-shot fetch
+  * and the streaming_map_fetch path (extracted from do_fetch_peers). */
+-static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+-    cJSON *derp_map = cJSON_GetObjectItem(map_json, "DERPMap");
+-    if (!derp_map) return;
+-    cJSON *regions = cJSON_GetObjectItem(derp_map, "Regions");
+-    if (!regions) return;
+-
+-    ml->derp_region_count = 0;
+-    cJSON *region_obj;
+-    cJSON_ArrayForEach(region_obj, regions) {
+-        if (ml->derp_region_count >= ML_MAX_DERP_REGIONS) break;
++static void parse_derp_region(microlink_t *ml, cJSON *region_obj) {
++        if (ml->derp_region_count >= ML_MAX_DERP_REGIONS) return;
+         ml_derp_region_t *r = &ml->derp_regions[ml->derp_region_count];
+         memset(r, 0, sizeof(*r));
+ 
+@@ -2023,10 +2016,63 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+         }
+ 
+         ml->derp_region_count++;
+-    }
++}
++
++static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
++    cJSON *derp_map = cJSON_GetObjectItem(map_json, "DERPMap");
++    if (!derp_map) return;
++    cJSON *regions = cJSON_GetObjectItem(derp_map, "Regions");
++    if (!regions) return;
++
++    ml->derp_region_count = 0;
++    cJSON *region_obj;
++    cJSON_ArrayForEach(region_obj, regions) parse_derp_region(ml, region_obj);
+     ESP_LOGI(TAG, "DERPMap: parsed %d regions", ml->derp_region_count);
+ }
+ 
++static void log_map_health(cJSON *root);
++/* Validate all syntax before side effects, then build only the fields a parser
++ * consumes. The complete serialized map stays intact until all sections apply.
++ * This bounds peak DOM memory, especially the relay directory. */
++static cJSON *map_section(jv_span map, const char *const *keys) {
++    cJSON *root = cJSON_CreateObject();
++    if (!root) return NULL;
++    for (int i=0; keys[i]; i++) {
++        jv_span value;
++        if (!jv_find(map,keys[i],&value)) continue;
++        cJSON *item=cJSON_ParseWithLength(value.p,value.n);
++        if (!item || !cJSON_AddItemToObject(root,keys[i],item)) {
++            cJSON_Delete(item);cJSON_Delete(root);return NULL;
++        }
++    }
++    return root;
++}
++static int parse_initial_map_bounded(microlink_t *ml,const char *json,size_t len) {
++    jv_span map={json,len};jv_iter root_it;
++    if(!jv_validate(map)||!jv_open(map,&root_it))return -1;
++    /* Apply the complete policy before newly received peers can be queued. */
++    const char *policy[]={"PacketFilter","PacketFilters",NULL};
++    cJSON *root=map_section(map,policy);if(!root)return -1;
++    ml_filter_update_from_map(root);cJSON_Delete(root);
++    const char *self[]={"Node","Health",NULL};
++    root=map_section(map,self);if(!root)return -1;
++    log_map_health(root);parse_self_node_from_map(ml,root);cJSON_Delete(root);
++    const char *peers[]={"Peers","PeersChanged","peers","PeersRemoved","PeersChangedPatch",NULL};
++    root=map_section(map,peers);if(!root)return -1;
++    parse_peers_from_map_response(ml,root);cJSON_Delete(root);ml_wg_mgr_wake(ml);
++    jv_span derp,regions;
++    if(jv_find(map,"DERPMap",&derp)&&jv_find(derp,"Regions",&regions)) {
++        jv_iter it;jv_span key,value;
++        if(!jv_open(regions,&it))return -1;
++        ml->derp_region_count=0;
++        while(ml->derp_region_count<ML_MAX_DERP_REGIONS&&jv_next(&it,&key,&value)) {
++            cJSON *region=cJSON_ParseWithLength(value.p,value.n);if(!region)return -1;
++            parse_derp_region(ml,region);cJSON_Delete(region);
++        }
++    }
++    return 0;
++}
++
+ /* MapResponse bodies are a 4-byte length (little-endian; big-endian also
+  * accepted) followed by JSON. Never detect the JSON by looking for '{':
+  * the length's low byte is itself '{' (0x7B) whenever length % 256 == 123,
+@@ -2464,6 +2510,25 @@ static void lp_reset(microlink_t *ml) {
+     memset(&ml->coord_st.lp, 0, sizeof(ml->coord_st.lp));
+ }
+ 
++/* Release receive-buffer slack before constructing the netmap JSON tree.
++ * Reconnect parses while peers and DERP already occupy RAM; retaining power-of-
++ * two receive buffers can otherwise exhaust a classic ESP32's internal heap.
++ * Keep all pending bytes, including trailing partial frames/messages. */
++static void lp_trim_buffer(uint8_t **buf, size_t *cap, size_t used) {
++    if (used > *cap) return;
++    if (used == 0) {
++        free(*buf);
++        *buf = NULL;
++        *cap = 0;
++    } else if (*buf && used < *cap) {
++        uint8_t *smaller = realloc(*buf, used);
++        if (smaller) {
++            *buf = smaller;
++            *cap = used;
++        }
++    }
++}
++
+ /* Grow *buf to hold at least need bytes: doubling from 8 KB, but never past
+  * limit (limit >= need) so the last step doesn't overshoot to twice that. */
+ static bool lp_reserve(uint8_t **buf, size_t *cap, size_t need, size_t limit) {
+@@ -2802,11 +2867,13 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+         return -1;
+     }
+ 
+-    /* Parse the body (skipping the prefix), cut at msg_len. */
+-    cJSON *map_json = cJSON_ParseWithLength((const char *)ml->coord_st.lp.msg + msg_off, msg_len);
+-    if (!map_json) {
+-        const char *err = cJSON_GetErrorPtr();
+-        ESP_LOGE(TAG, "Initial netmap JSON parse failed near: %.50s", err ? err : "unknown");
++    lp_trim_buffer(&ml->coord_st.lp.h2, &ml->coord_st.lp.h2_cap,
++                   ml->coord_st.lp.h2_len);
++    lp_trim_buffer(&ml->coord_st.lp.msg, &ml->coord_st.lp.msg_cap,
++                   ml->coord_st.lp.msg_len);
++
++    if (parse_initial_map_bounded(ml,(const char *)ml->coord_st.lp.msg+msg_off,msg_len)<0) {
++        ESP_LOGE(TAG,"Initial netmap bounded parse failed (%u bytes)",(unsigned)msg_len);
+         lp_reset(ml);
+         return -1;
+     }
+@@ -2832,17 +2899,6 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+                  (unsigned)ml->coord_st.lp.msg_len, (unsigned)ml->coord_st.lp.h2_len);
+     }
+ 
+-    /* Ingest self-node info / peers / DERPMap (via the same shared parsers
+-     * as do_fetch_peers — the DERP connection relies on the DERPMap being
+-     * reliably parsed here). */
+-    log_map_health(map_json);
+-    parse_self_node_from_map(ml, map_json);
+-    parse_peers_from_map_response(ml, map_json);
+-    ml_filter_update_from_map(map_json);
+-    ml_wg_mgr_wake(ml);
+-    parse_derp_map_from_map(ml, map_json);
+-    cJSON_Delete(map_json);
+-
+     /* Updates that arrived complete behind the netmap apply on top of it. */
+     if (lp_drain_messages(ml) < 0) return -1;
+ 
+@@ -3532,8 +3588,10 @@ void ml_coord_task(void *arg) {
+ 
+                 reconnect_attempts++;
+ 
+-                /* Close old connection */
++                /* Old reassembly data belongs to the closed stream, not the
++                 * upcoming registration. Release it before the next handshake. */
+                 coord_close_conn(ml);
++                lp_reset(ml);
+ 
+                 /* Reset Noise state for fresh handshake */
+                 memset(&noise, 0, sizeof(noise));

@@ -1,0 +1,44 @@
+{
+  "id": "ink-terminal",
+  "name": "Ink desk display",
+  "description": "Built-in weather, meeting, and note layouts plus expiring custom screens.",
+  "categories": [
+    "developer-tools"
+  ],
+  "contracts": {
+    "tools": [
+      "ink_dashboard",
+      "ink_custom_screen",
+      "ink_default_screen",
+      "ink_display_state",
+      "ink_update"
+    ]
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "address": {
+        "type": "string",
+        "description": "Numeric Tailscale IPv4 address"
+      },
+      "autoStatus": {
+        "type": "boolean",
+        "description": "Legacy setting, ignored; this plugin uses explicit tool updates only."
+      },
+      "agentIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Legacy setting, ignored."
+      }
+    },
+    "required": [
+      "address"
+    ]
+  }
+}

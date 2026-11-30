@@ -1,0 +1,25 @@
+# Never commit live device state, secrets, or generated firmware
+.env*
+!.env.example
+.private/
+**/credentials*.json
+**/token*.json
+.clasp.json
+.clasprc.json
+**/backups/
+**/build/
+**/sdkconfig
+**/sdkconfig.old
+**/managed_components/
+**/dependencies.lock
+*.bin
+*.elf
+*.map
+*.log
+*.zip
+__pycache__/
+.venv/
+node_modules/
+vendor/
+test-output/
+.DS_Store

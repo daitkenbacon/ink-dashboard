@@ -1,0 +1,11 @@
+{
+  "name": "ink-terminal",
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Ink passive desk dashboard and custom monochrome screens",
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ]
+  }
+}
