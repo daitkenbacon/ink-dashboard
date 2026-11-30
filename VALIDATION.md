@@ -10,7 +10,9 @@ Implemented and host-tested:
 
 Hardware confirmation so far: firmware boots and renders with no Wi-Fi, correctly
 reports saved access point not found. Current Wi-Fi has since been provisioned, and repeated onboard weather fetches
-have passed. Complete calendar testing requires deployed/authorized Google feeds. A 24-hour wall-power test has
+have passed. One deployed Google feed has now passed authenticated onboard fetching;
+GET and incorrect-key requests return no calendar data. Multi-account calendar
+testing remains pending. A 24-hour wall-power test has
 not yet been completed.
 
 Required before calling an installation reliable:
@@ -37,5 +39,10 @@ belongs outside this public repository.
 - Added a USB-only Wi-Fi interruption command and host recovery regression test.
 
 These are USB-powered hardware tests. Actual wall-supply testing, the 24-hour soak,
-and Google-account deployment remain separate acceptance steps. No private device
+and the second Google-account deployment remain separate acceptance steps. No private device
 identifiers or live calendar contents are included in these results.
+
+- A deployed personal calendar feed fetched successfully on the ESP32, with a
+  meeting selected for the dashboard. No desktop calendar proxy was involved.
+- Fixed setup-page save confirmation being lost when a newer USB status arrived
+  before the browser poll; a regression covers accepted and rejected saves.

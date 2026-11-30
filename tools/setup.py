@@ -9,6 +9,13 @@ ports=[p.device for p in list_ports.comports() if p.vid==0x1a86 and p.pid==0x55d
 if not args.port and len(ports)!=1:raise SystemExit('Specify --port for your ESP32 USB serial device.')
 usb=serial.Serial();usb.port=args.port or ports[0];usb.baudrate=115200;usb.timeout=.3;usb.dtr=False;usb.rts=False;usb.open()
 origin=f'http://127.0.0.1:{args.listen}';state={};settings={};lock=threading.Lock();write_lock=threading.Lock()
+def update_state(value):
+ if 'calendars' in value:settings.clear();settings.update(value)
+ elif 'vpn' in value:
+  # Keep the save acknowledgement until the next save, even across status polls.
+  saved=state.get('settings_saved');state.clear();state.update(value);state['received_at']=time.time()
+  if isinstance(saved,bool):state['settings_saved']=saved
+ else:state.update(value)
 def command(o):
  with write_lock:usb.write(b'\n'+json.dumps(o,separators=(',',':')).encode()+b'\n')
 def monitor():
@@ -20,9 +27,7 @@ def monitor():
   try:value=json.loads(line.split(b'INK:',1)[1])
   except (ValueError,UnicodeDecodeError):continue
   with lock:
-   if 'calendars' in value:settings.clear();settings.update(value)
-   elif 'vpn' in value:state.clear();state.update(value);state['received_at']=time.time()
-   else:state.update(value)
+   update_state(value)
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def allowed(self):return self.headers.get('Host')==f'127.0.0.1:{args.listen}'
