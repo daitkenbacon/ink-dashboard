@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
 static const cJSON *get(const cJSON *o,const char *k){return cJSON_GetObjectItemCaseSensitive(o,k);}
 static bool keys(const cJSON *o,const char *allowed){
  if(!cJSON_IsObject(o))return false;
@@ -63,7 +64,7 @@ cJSON *jimmy_json(const dashboard_t *d,uint32_t now){
  #define S(k,val) cJSON_AddStringToObject(v,k,val)
  #define N(k,val) cJSON_AddNumberToObject(v,k,val)
  #define B(k,val) cJSON_AddBoolToObject(v,k,val)
- cJSON_AddNumberToObject(o,"schema",JIMMY_SCHEMA);cJSON_AddStringToObject(o,"timezone","America/Chicago");
+ cJSON_AddNumberToObject(o,"schema",JIMMY_SCHEMA);cJSON_AddStringToObject(o,"timezone",getenv("TZ")?getenv("TZ"):"UTC0");
  if(d->weather.present){const weather_t *w=&d->weather;v=cJSON_AddObjectToObject(o,"weather");S("location",w->location);S("condition",w->condition);S("unit",w->unit);N("temperature",w->temperature);N("high",w->high);N("low",w->low);N("observed_at",w->observed_at);N("expires_at",w->expires_at);B("stale",!jimmy_fresh(now,w->observed_at,w->expires_at));}else cJSON_AddNullToObject(o,"weather");
  if(d->meeting.present){const meeting_t *m=&d->meeting;v=cJSON_AddObjectToObject(o,"meeting");S("title",m->title);S("location",m->location);N("start",m->start);N("end",m->end);N("observed_at",m->observed_at);N("expires_at",m->expires_at);B("stale",!jimmy_fresh(now,m->observed_at,m->expires_at));}else cJSON_AddNullToObject(o,"meeting");
  if(d->note.present){const note_t *n=&d->note;v=cJSON_AddObjectToObject(o,"note");S("headline",n->headline);S("body",n->body);N("observed_at",n->observed_at);N("expires_at",n->expires_at);B("stale",!jimmy_fresh(now,n->observed_at,n->expires_at));}else cJSON_AddNullToObject(o,"note");
