@@ -21,7 +21,7 @@ int main(int argc,char **argv){setenv("TZ","CST6CDT,M3.2.0,M11.1.0",1);tzset();u
  patch(d,"{\"note\":null}",100,false);
  char json[600];snprintf(json,sizeof(json),"{\"weather\":{\"location\":\"Springfield\",\"condition\":\"partly_cloudy\",\"unit\":\"F\",\"temperature\":58,\"high\":62,\"low\":43,\"observed_at\":%u,\"expires_at\":%u}}",now,now+7200);d=patch(d,json,now,true);assert(d.note.present);
  snprintf(json,sizeof(json),"{\"meeting\":{\"title\":\"Design review\",\"location\":\"Zoom\",\"start\":%u,\"end\":%u}}",now+3600,now+5400);d=patch(d,json,now,true);assert(!jimmy_meeting_leads(&d,now));assert(jimmy_meeting_leads(&d,now+1800));assert(jimmy_meeting_leads(&d,now+3600));assert(!jimmy_meeting_leads(&d,now+5400));assert(!jimmy_fresh(now+3600,d.note.observed_at,d.note.expires_at));
- cJSON *o=jimmy_json(&d,now);assert(cJSON_IsObject(o));cJSON_Delete(o);
+ cJSON *o=jimmy_json(&d,now);assert(cJSON_IsObject(o));assert(!strcmp(cJSON_GetObjectItem(o,"timezone")->valuestring,getenv("TZ")));cJSON_Delete(o);
  render(argv[1],&d,now);render(argv[2],&d,now+1800);render(argv[3],&d,now+8000);
  dashboard_t blank=patch(d,"{\"weather\":null,\"meeting\":null,\"note\":null}",now,true);assert(!blank.note.present&&!blank.weather.present&&!blank.meeting.present);render(argv[4],&blank,now);
  memset(d.note.headline,'W',sizeof(d.note.headline)-1);d.note.headline[sizeof(d.note.headline)-1]=0;memset(d.note.body,'W',sizeof(d.note.body)-1);d.note.body[sizeof(d.note.body)-1]=0;d.weather.temperature=-150;d.weather.high=200;d.weather.low=-150;strcpy(d.weather.condition,"storm");render(argv[5],&d,now);
