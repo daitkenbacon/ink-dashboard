@@ -9,8 +9,8 @@ Implemented and host-tested:
 - VPN session gate and bounded-memory map regression tests.
 
 Hardware confirmation so far: firmware boots and renders with no Wi-Fi, correctly
-reports saved access point not found. Complete end-to-end testing requires valid
-current Wi-Fi and deployed/authorized Google feeds. A 24-hour wall-power test has
+reports saved access point not found. Current Wi-Fi has since been provisioned, and repeated onboard weather fetches
+have passed. Complete calendar testing requires deployed/authorized Google feeds. A 24-hour wall-power test has
 not yet been completed.
 
 Required before calling an installation reliable:
@@ -26,3 +26,16 @@ Required before calling an installation reliable:
 
 Tests never need a personal network address in source. Device-specific evidence
 belongs outside this public repository.
+
+## v3.1 live checks
+
+- Autonomous HTTPS weather fetched at startup and on two forced repeat polls.
+- A temporary Wi-Fi disconnect recovered automatically, including VPN rejoin.
+- Weather fetched again after network recovery; no display fault reported.
+- Lowered the feed memory threshold to match measured steady-state headroom;
+  deferrals now report a diagnostic instead of silently postponing updates.
+- Added a USB-only Wi-Fi interruption command and host recovery regression test.
+
+These are USB-powered hardware tests. Actual wall-supply testing, the 24-hour soak,
+and Google-account deployment remain separate acceptance steps. No private device
+identifiers or live calendar contents are included in these results.

@@ -51,6 +51,7 @@ static volatile bool wifi_up, wifi_started, wifi_configured;
 static volatile int wifi_reason, wifi_config_error, wifi_connect_error;
 static volatile uint32_t wifi_attempts;
 static int64_t wifi_next_attempt, wifi_last_attempt;
+static volatile uint32_t wifi_pause_until;
 static volatile bool vpn_rebind_pending;
 static volatile bool vpn_authorized=false,vpn_auth_required=false;
 static void vpn_state_changed(microlink_t *link,microlink_state_t state,void *unused){
@@ -102,7 +103,7 @@ static cJSON *snapshot(bool private) {
  if(private && ml && st==ML_STATE_NEEDS_LOGIN){char url[MICROLINK_AUTH_URL_MAX];if(microlink_get_auth_url(ml,url,sizeof(url))==ESP_OK)cJSON_AddStringToObject(o,"login_url",url);}
  xSemaphoreTake(lock,portMAX_DELAY);
  cJSON_AddNumberToObject(o,"revision",revision);cJSON_AddNumberToObject(o,"shown_revision",shown_revision);
- uint32_t now=time(NULL);cJSON_AddStringToObject(o,"firmware","jimmy-v3.0");
+ uint32_t now=time(NULL);cJSON_AddStringToObject(o,"firmware","jimmy-v3.1");
  cJSON_AddItemToObject(o,"dashboard",jimmy_json(&dashboard,now));
  cJSON_AddStringToObject(o,"active_screen",custom_active(now)?"custom":"default");
  cJSON_AddStringToObject(o,"displayed_screen",!refreshes?"unknown":shown_custom>=0?"custom":"default");
@@ -142,7 +143,7 @@ static void start_wifi(void){
 static void maintain_wifi(void){
  int64_t now=esp_timer_get_time();
  if(wifi_up){wifi_next_attempt=now+5000000;return;}
- if(!wifi_started||!wifi_configured||now<wifi_next_attempt)return;
+ if(!wifi_started||!wifi_configured||now<wifi_next_attempt||now/1000000<wifi_pause_until)return;
  /* Recover a connect attempt which never delivered a disconnect callback. */
  if(wifi_last_attempt&&now-wifi_last_attempt>=30000000)esp_wifi_disconnect();
  wifi_connect_error=esp_wifi_connect();wifi_attempts++;wifi_last_attempt=now;
@@ -166,6 +167,8 @@ static void serial_task(void *unused){
    if(cJSON_IsString(s)&&cJSON_IsString(p)&&strlen(s->valuestring)>0&&strlen(s->valuestring)<=31&&strlen(p->valuestring)<=63){
     nvs_handle_t n;if(nvs_open("ink",NVS_READWRITE,&n)==ESP_OK){esp_err_t e=nvs_set_str(n,"ssid",s->valuestring);if(e==ESP_OK)e=nvs_set_str(n,"wifi_pw",p->valuestring);if(e==ESP_OK)e=nvs_commit(n);nvs_close(n);if(e==ESP_OK){cJSON_Delete(o);memset(line,0,sizeof(line));printf("INK:{\"saved\":true}\n");fflush(stdout);vTaskDelay(pdMS_TO_TICKS(200));esp_restart();}}
    }else printf("INK:{\"error\":\"Invalid Wi-Fi fields\"}\n");
+  }else if(cJSON_IsString(cmd)&&!strcmp(cmd->valuestring,"wifi_reconnect")){
+   wifi_pause_until=esp_timer_get_time()/1000000+10;esp_wifi_disconnect();printf("INK:{\"wifi_reconnect_requested\":true}\n");fflush(stdout);
   }else if(cJSON_IsString(cmd)&&!strcmp(cmd->valuestring,"vpn_reconnect")){
    esp_err_t result=ml?microlink_rebind(ml):ESP_ERR_INVALID_STATE;
    printf("INK:{\"vpn_reconnect_requested\":%s}\n",result==ESP_OK?"true":"false");fflush(stdout);
@@ -302,7 +305,7 @@ void app_main(void){
  xTaskCreate(serial_task,"ink_usb",8192,NULL,3,NULL);
  httpd_config_t hc=HTTPD_DEFAULT_CONFIG();hc.uri_match_fn=httpd_uri_match_wildcard;hc.max_open_sockets=3;hc.lru_purge_enable=true;hc.stack_size=6144;hc.recv_wait_timeout=5;
  httpd_handle_t server;ESP_ERROR_CHECK(httpd_start(&server,&hc));httpd_method_t methods[]={HTTP_GET,HTTP_PUT,HTTP_DELETE,HTTP_PATCH,HTTP_POST};for(int i=0;i<5;i++){httpd_uri_t h={.uri="/*",.method=methods[i],.handler=handler};ESP_ERROR_CHECK(httpd_register_uri_handler(server,&h));}
- DEV_Module_Init();printf("INK:{\"boot\":\"jimmy-v3.0\"}\n");fflush(stdout);
+ DEV_Module_Init();printf("INK:{\"boot\":\"jimmy-v3.1\"}\n");fflush(stdout);
  feeds_start();
  bool previously_connected=false;uint32_t stale_mask=0,visual=0;int day=-1;
  for(;;){

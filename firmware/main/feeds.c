@@ -90,7 +90,7 @@ static void task(void *unused){
   if(gen!=seen){memset(due,0,sizeof(due));memset(caches,0,sizeof(caches));seen=gen;}
   for(int i=0;i<3;i++){
    if(!(i==0?c->weather:c->calendar[i-1].enabled)||tick<due[i]||!net||tick<online_after||now<1700000000)continue;
-   if(esp_get_free_heap_size()<65000||heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<20000){due[i]=tick+30;continue;}
+   if(esp_get_free_heap_size()<60000||heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<20000){xSemaphoreTake(mu,portMAX_DELAY);errors[i]=-5;xSemaphoreGive(mu);due[i]=tick+30;continue;}
    int err=-1;char *body=NULL,*raw=NULL;char url[512];
    if(i==0){snprintf(url,sizeof(url),"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=%s&timezone=auto&timeformat=unixtime&forecast_days=1",c->latitude,c->longitude,c->unit[0]=='F'?"fahrenheit":"celsius");}
    else{snprintf(url,sizeof(url),"%s",c->calendar[i-1].url);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"key",c->calendar[i-1].key);body=cJSON_PrintUnformatted(j);cJSON_Delete(j);}

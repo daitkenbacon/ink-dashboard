@@ -93,6 +93,7 @@ address privately in OpenClaw. No personal network address is included here.
 ```sh
 python3 tools/bootstrap.py
 python3 tests/test_feeds.py
+python3 tests/test_wifi_recovery.py
 python3 tests/test_vpn_gate.py
 python3 tests/test_coord_buffer_trim.py
 python3 tests/test_bounded_netmap.py
