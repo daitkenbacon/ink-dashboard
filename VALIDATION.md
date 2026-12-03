@@ -10,9 +10,11 @@ Implemented and host-tested:
 
 Hardware confirmation so far: firmware boots and renders with no Wi-Fi, correctly
 reports saved access point not found. Current Wi-Fi has since been provisioned, and repeated onboard weather fetches
-have passed. One deployed Google feed has now passed authenticated onboard fetching;
-GET and incorrect-key requests return no calendar data. Multi-account calendar
-testing remains pending. A 24-hour wall-power test has
+have passed. Both personal and work Google feeds have passed authenticated onboard
+fetching, with a work meeting selected from the combined agenda. GET and
+incorrect-key requests return no calendar data from either deployment. Live
+calendar edits/cancellations and the full failure matrix remain unverified.
+A 24-hour wall-power test has
 not yet been completed.
 
 Required before calling an installation reliable:
@@ -38,11 +40,19 @@ belongs outside this public repository.
   deferrals now report a diagnostic instead of silently postponing updates.
 - Added a USB-only Wi-Fi interruption command and host recovery regression test.
 
-These are USB-powered hardware tests. Actual wall-supply testing, the 24-hour soak,
-and the second Google-account deployment remain separate acceptance steps. No private device
+These are USB-powered hardware tests. Actual wall-supply testing and the 24-hour
+soak remain separate acceptance steps. No private device
 identifiers or live calendar contents are included in these results.
 
 - A deployed personal calendar feed fetched successfully on the ESP32, with a
   meeting selected for the dashboard. No desktop calendar proxy was involved.
 - Fixed setup-page save confirmation being lost when a newer USB status arrived
   before the browser poll; a regression covers accepted and rejected saves.
+- The work feed is deployed and enabled alongside the personal feed. The device
+  fetched a fresh work agenda and selected its meeting; state was also readable
+  through the VPN from the agent host. Authentication-denial checks passed for
+  both deployments. Device keys and account authorization stay out of source.
+- After a software restart, both calendar URLs/keys/enabled settings persisted;
+  weather and both calendars fetched successfully within the first minute. A
+  transient Google error also recovered through the normal retry path before
+  restart. This verifies software startup, not the separate wall-charger test.
